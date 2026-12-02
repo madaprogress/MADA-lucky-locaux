@@ -16,7 +16,19 @@ if (!JWT_SECRET || JWT_SECRET.length < 32) throw new Error("JWT_SECRET dia tsy m
 
 app.use(express.json({ limit: "2mb" }));
 const useSSL = DATABASE_URL.includes("render.com") || DATABASE_URL.includes("sslmode=require");
-const pool = new Pool({ connectionString: DATABASE_URL, ssl: useSSL ? { rejectUnauthorized: false } : undefined });
+const dbConfig = {
+  connectionString: DATABASE_URL,
+  ssl: useSSL ? { rejectUnauthorized: false } : undefined
+};
+
+// Ity pool ity no mamorona schema locaux ao amin'ilay PostgreSQL efa misy.
+const setupPool = new Pool(dbConfig);
+
+// Ny serveur LOCAUX dia mampiasa ny schema locaux irery ihany.
+const pool = new Pool({
+  ...dbConfig,
+  options: "-c search_path=locaux"
+});
 
 const COMMISSION_RATE = 0.15;
 const TIRCE_RATE = 0.30;
@@ -25,7 +37,8 @@ const MIN_DEPOSIT = 500;
 const MIN_WITHDRAW = 1000;
 const ROUND_SECONDS = 90;
 const FINISHED_DISPLAY_MS = 10000;
-const GAME_LOCK_ID = 731902;
+// ID hafa noho ny INTERNATIONAL mba tsy hifandona ny advisory lock.
+const GAME_LOCK_ID = 731903;
 const TABLES = ["PETIT", "MOYEN", "VIP"];
 const PRICES = { PETIT: 200, MOYEN: 500, VIP: 1000 };
 const money = n => Math.round(Number(n) || 0);
@@ -79,6 +92,8 @@ function madagascarMinutes() {
 }
 
 async function initDB() {
+  // Mamorona toerana misaraka ho an'ny LOCAUX, tsy mikitika public/INTERNATIONAL.
+  await setupPool.query("CREATE SCHEMA IF NOT EXISTS locaux");
   await pool.query(`
     CREATE TABLE IF NOT EXISTS users (
       id SERIAL PRIMARY KEY, nom TEXT NOT NULL, pays TEXT, numero TEXT UNIQUE NOT NULL,
@@ -277,5 +292,16 @@ app.get("/",(req,res)=>res.sendFile(path.join(__dirname,"index.html")));
 app.get("/admin",(req,res)=>res.sendFile(path.join(__dirname,"admin.html")));
 app.get("/admin.html",(req,res)=>res.sendFile(path.join(__dirname,"admin.html")));
 app.use((req,res)=>req.path.startsWith("/api/")?res.status(404).json({message:"Tsy hita io lalana io."}):res.status(404).send("Tsy hita io pejy io."));
-async function startServer(){try{await initDB();await ensureAllTables();app.listen(PORT,()=>console.log("MADA LUCKY LOCAUX mandeha amin'ny seranana "+PORT));setInterval(()=>engineStep(),2000);}catch(e){console.error("FANOMBOHANA SERVER:",e);process.exit(1);}}
+async function startServer(){
+  try {
+    await initDB();
+    await ensureAllTables();
+    await setupPool.end();
+    app.listen(PORT,()=>console.log("MADA LUCKY LOCAUX mandeha amin'ny seranana "+PORT+" — schema locaux"));
+    setInterval(()=>engineStep(),2000);
+  } catch(e) {
+    console.error("FANOMBOHANA SERVER:",e);
+    process.exit(1);
+  }
+}
 startServer();
